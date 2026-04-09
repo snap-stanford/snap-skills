@@ -9,6 +9,18 @@ This skill lets the agent read, search, send, and draft Stanford email without r
 
 > **TODO:** This skill is currently untested end-to-end. The underlying script (`scripts/office365_sync.py`) was contributed by Marcel and works in principle, but the full agent workflow (auth flow, cache location, notmuch integration) needs validation. If you hit issues, report them and/or update this skill.
 
+## Script location
+
+The sync script is bundled with this skill at `scripts/office365_sync.py` (relative to the skill's base directory, which the Skill runtime injects as `Base directory for this skill: <absolute-path>` at the top of this file when loaded).
+
+**Always invoke it via that absolute path**, e.g.:
+
+```bash
+uv run "<skill-base-dir>/scripts/office365_sync.py" <command>
+```
+
+Do NOT ask the user to copy the script to `~/Mail/` — it should be run in-place from the skill cache. User-specific state (token cache, Maildir, sync state) lives under `~/Mail/` regardless of where the script itself sits.
+
 ## What this skill provides
 
 - **Sync**: Download all mail folders into a local Maildir (`~/Mail/Stanford/`) for indexing with `notmuch`.
@@ -33,26 +45,18 @@ uv --version
 
 If not, install it: https://docs.astral.sh/uv/getting-started/installation/
 
-### 2. Place the sync script
+### 2. Authenticate (device-code flow)
 
-The script is bundled with this skill at `scripts/office365_sync.py`. Copy or symlink it to a persistent location:
+Run the `auth` command from the bundled script. This opens a device-code flow: you'll get a URL and a code to paste in a browser (one-time).
 
 ```bash
 mkdir -p ~/Mail
-cp <path-to-this-skill>/scripts/office365_sync.py ~/Mail/office365_sync.py
-```
-
-### 3. Authenticate (device-code flow)
-
-Run the `auth` command. This opens a device-code flow: you'll get a URL and a code to paste in a browser (one-time).
-
-```bash
-uv run ~/Mail/office365_sync.py auth
+uv run "<skill-base-dir>/scripts/office365_sync.py" auth
 ```
 
 The token is cached at `~/Mail/.office365/token_cache.json` and auto-refreshed on subsequent runs. **No password is ever stored.**
 
-### 4. (Optional) Set up notmuch indexing
+### 3. (Optional) Set up notmuch indexing
 
 After the first sync, point `notmuch` at the Maildir:
 
@@ -61,9 +65,9 @@ notmuch setup    # set database.path = ~/Mail/Stanford
 notmuch new
 ```
 
-### 5. (Optional) Schedule periodic sync
+### 4. (Optional) Schedule periodic sync
 
-Add a systemd timer or cron job to run `uv run ~/Mail/office365_sync.py sync` every 10 minutes.
+Add a systemd timer or cron job to run `uv run "<skill-base-dir>/scripts/office365_sync.py" sync` every 10 minutes. For cron, hardcode the resolved absolute path — the skill cache path is stable across skill versions but changes on upgrade, so pin to a specific version or re-install the timer when upgrading.
 
 ## Agent usage
 
@@ -72,21 +76,21 @@ Add a systemd timer or cron job to run `uv run ~/Mail/office365_sync.py sync` ev
 ### Reading recent mail / searching
 
 ```bash
-uv run ~/Mail/office365_sync.py search "grants office"
-uv run ~/Mail/office365_sync.py folders
+uv run "<skill-base-dir>/scripts/office365_sync.py" search "grants office"
+uv run "<skill-base-dir>/scripts/office365_sync.py" folders
 ```
 
 For arbitrary text queries, prefer `notmuch search` after a sync (faster, richer query syntax):
 
 ```bash
-uv run ~/Mail/office365_sync.py sync
+uv run "<skill-base-dir>/scripts/office365_sync.py" sync
 notmuch search "from:someone@stanford.edu and date:last-week"
 ```
 
 ### Incremental sync
 
 ```bash
-uv run ~/Mail/office365_sync.py sync
+uv run "<skill-base-dir>/scripts/office365_sync.py" sync
 ```
 
 Uses the stored timestamp in `~/Mail/.office365/sync_state.json` to only fetch new messages. Use `--full` to ignore the timestamp and re-check all messages (they will not be re-downloaded if the filename hash already exists locally).
@@ -94,7 +98,7 @@ Uses the stored timestamp in `~/Mail/.office365/sync_state.json` to only fetch n
 ### Sending mail
 
 ```bash
-uv run ~/Mail/office365_sync.py send \
+uv run "<skill-base-dir>/scripts/office365_sync.py" send \
   --to "recipient@stanford.edu" \
   --subject "Subject here" \
   --body "Body text"
@@ -107,7 +111,7 @@ For HTML emails, add `--html`. For CC/BCC, use `--cc` / `--bcc`.
 ### Reading a specific message
 
 ```bash
-uv run ~/Mail/office365_sync.py read <message-id>
+uv run "<skill-base-dir>/scripts/office365_sync.py" read <message-id>
 ```
 
 Message IDs are Graph API IDs (long opaque strings). You typically get them from the search output or from notmuch results.
@@ -119,13 +123,13 @@ Message IDs are Graph API IDs (long opaque strings). You typically get them from
 | `Auth failed` on `auth` command | Stanford O365 tenant blocks the default MSAL public client | User needs to register their own app at https://entra.microsoft.com and replace `CLIENT_ID` in the script |
 | `403 Forbidden` on any Graph call | Token expired or lacks scopes | Re-run `auth` |
 | `Throttled, waiting Xs...` | Rate limit (harmless, script handles it) | Wait for retry |
-| `ModuleNotFoundError: msal` | uv's inline dep management not picking up the script | Run with `uv run --script ~/Mail/office365_sync.py ...` explicitly |
+| `ModuleNotFoundError: msal` | uv's inline dep management not picking up the script | Run with `uv run --script "<skill-base-dir>/scripts/office365_sync.py" ...` explicitly |
 | Sync runs but `notmuch` sees no mail | Maildir permissions or notmuch config | Check `~/Mail/Stanford/{new,cur,tmp}` exist, and `notmuch config` |
 | Send fails with `insufficient privileges` | User declined `Mail.Send` scope during auth | Re-run `auth` and approve all scopes |
 
 ## Files and locations
 
-- **Sync script:** `scripts/office365_sync.py` (in this skill folder) → should be installed to `~/Mail/office365_sync.py`
+- **Sync script:** `scripts/office365_sync.py` (resolved against the skill base directory — do not copy out)
 - **Maildir:** `~/Mail/Stanford/` (created by the script)
 - **Token cache:** `~/Mail/.office365/token_cache.json`
 - **Sync state:** `~/Mail/.office365/sync_state.json`
