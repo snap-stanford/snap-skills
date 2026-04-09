@@ -1,0 +1,11 @@
+{
+  "name": "snap-skills",
+  "description": "Skills for working on the Stanford SNAP / Leskovec group's infrastructure: ILC cluster access, Stanford Office 365 email, Overleaf paper writing, and Slidev presentation authoring.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Moritz Schaefer"
+  },
+  "homepage": "https://github.com/moritzschaefer/snap-skills",
+  "repository": "https://github.com/moritzschaefer/snap-skills",
+  "license": "MIT"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "snap-skills",
+  "owner": {
+    "name": "Moritz Schaefer"
+  },
+  "metadata": {
+    "description": "Single-plugin marketplace distributing the snap-skills plugin for Stanford SNAP group workflows."
+  },
+  "plugins": [
+    {
+      "name": "snap-skills",
+      "source": "./",
+      "description": "Skills for SNAP group infrastructure: ILC cluster access, Stanford email, Overleaf paper writing, and Slidev presentations."
+    }
+  ]
+}
