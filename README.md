@@ -34,6 +34,11 @@ done
 
 **Note:** Some skills require one-time setup (API keys, authentication, server-side config, etc.). The `SKILL.md` files specify these setup steps and instruct the agent to surface them to you if the skill fails to execute.
 
+## Prerequisites
+
+- Make sure you have [ssh-agent and your public key set up](https://docs.github.com/en/authentication/connecting-to-github-with-ssh/generating-a-new-ssh-key-and-adding-it-to-the-ssh-agent) on ilc.
+- Ideally run claude on your local machine. Do *not* run it on the ilc login node!
+
 ## Repository layout
 
 ```
@@ -52,7 +57,7 @@ snap-skills/
 
 | Skill                                                 | Description                                                                                                                                                  |
 |-------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| [`skills/ilc-access/`](skills/ilc-access/)                   | Submit SLURM jobs on the SNAP/ILC cluster with the correct account, partitions, storage tiers, and uv environment setup; make sure you have ssh-agent set up |
+| [`skills/ilc-access/`](skills/ilc-access/)                   | Submit SLURM jobs on the SNAP/ILC cluster with the correct account, partitions, storage tiers, and uv environment setup |
 | [`skills/email/`](skills/email/)                             | Read, search, and send Stanford Office 365 email locally via Microsoft Graph API (needs testing)                                                             |
 | [`skills/paper-writing/`](skills/paper-writing/)             | Iterate on Overleaf manuscripts locally via git sync and in-place bracketed instructions; contains writing style instructions                                |
 | [`skills/create-presentation/`](skills/create-presentation/) | Build Slidev presentations from an outline (org-mode note, markdown, or text)                                                                                |
@@ -72,3 +77,4 @@ Skills that are planned but not yet written. If you need one of these, open an i
 - **API key organization** (Moritz) — `pass`-based key storage, ephemeral injection into SLURM jobs, never-on-disk rules
 - **Local development with automated rsyncd code sync to server** (Moritz) — `lsyncd` setup for pushing code changes to ILC/Sherlock as you edit locally
 - **Email without permission request** (to be tested) — Marcel found a way to set this up without needing Stanford IT to enable IMAP; see `email/` for the current Graph-API-based approach
+- **If adopted in the lab, then integrate this to https://github.com/snap-stanford and add a link in the SNAP introduction presentation (GDrive)**
