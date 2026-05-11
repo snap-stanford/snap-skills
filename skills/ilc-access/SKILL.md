@@ -1,6 +1,6 @@
 ---
 name: ilc-access
-description: Use this skill when the user needs to run code, submit jobs, or access data on the SNAP/ILC cluster at Stanford. Covers SLURM job submission (with correct account, partitions, GPU types), the three-tier storage system, and uv/pixi virtual environment management on compute nodes. Do NOT use this for Sherlock — ILC has a different account, storage layout, and cluster configuration.
+description: Use this skill when the user needs to run code, submit jobs, or access data on the SNAP/ILC cluster at Stanford. Covers SLURM job submission (single `il` partition with QoS-based scheduling, correct account, GPU types), the three-tier storage system, and uv/pixi virtual environment management on compute nodes. Do NOT use this for Sherlock — ILC has a different account, storage layout, and cluster configuration.
 ---
 
 # SNAP/ILC Cluster Access
@@ -13,141 +13,173 @@ Before this skill can be used, the user must have:
 
 1. An active SNAP/ILC account with membership in the `infolab` SLURM account.
 2. SSH access configured as `ilc` in `~/.ssh/config` (may require Stanford VPN when off-campus).
-3. Their `~/.bashrc` on ILC set up for their shell environment (not strictly required — SLURM jobs don't source `.bashrc`).
 
-If the user cannot `ssh ilc` or gets "Invalid account" errors when submitting jobs, ask them to check with the SNAP admins or Jure's lab manager.
+If the user cannot `ssh ilc` or gets `Invalid account or account/partition combination specified` errors, ask them to check with the SNAP admins or Jure's lab manager.
 
 ## Core rules
 
 1. **Never run code on the login node.** Always submit via SLURM (`sbatch` or `srun`).
 2. **Every job must specify `--account=infolab`** or it will fail.
-3. **When debugging/testing**, use `srun` so stdout/stderr streams directly; for production, use `sbatch`.
-4. **Check resource availability** before submitting big jobs:
+3. **Interactive jobs require `--qos=il-interactive`** — otherwise `srun` fails with `Interactive jobs must request --qos=il-interactive`.
+4. **For debugging/testing**, use `srun --qos=il-interactive` so stdout/stderr streams directly. For production, use `sbatch` (defaults to `il` QoS, 7-day wall).
+5. **Check resource availability** before submitting big jobs:
    ```bash
-   sinfo -p il-interactive -O NodeHost:.20,Gres:.40,GresUsed:.60,CPUsState:.15,AllocMem:.10,Memory:.10
+   sinfo -p il -O NodeHost:.20,Gres:.40,GresUsed:.60,CPUsState:.15,AllocMem:.10,Memory:.10
    ```
-5. **Be generous with time and memory** allocation — jobs that crash from OOM waste the queue more than over-allocation does.
+   (The user has this aliased as `gpu_util`.)
+6. **Be generous with time and memory** allocation — jobs that crash from OOM waste the queue more than over-allocation does.
 
-## Partitions
+## Partition and QoS structure
 
-| Partition | Time limit | Use case |
-|-----------|------------|----------|
-| `il-interactive` | 1 day | **Debugging, testing, short iterations** (use this by default) |
-| `il` | 7 days | Production runs |
-| `il-lo` | 21 days | Long runs (requires special request) |
+ILC consolidated to a **single production partition `il`** (the default). Scheduling priority and wall-time limits are now controlled by **QoS**, not by partition.
 
-**Recommendation:** Default to `il-interactive` unless the user explicitly asks for a production run.
+| QoS | Max wall | Priority | Use case |
+|-----|----------|----------|----------|
+| `il` (default) | 7 days | 1000 | Standard production jobs |
+| `il-interactive` | 12 hours | 1500 | **Debugging, testing, short iterations** — highest priority |
+| `il-lo` | 21 days | 100 | Long runs (lowest priority, easily preempted) |
+
+Rules of thumb:
+- Default to `--qos=il-interactive` for any iteration / debugging work — it has the highest priority and forces you to keep jobs short.
+- Drop the `--qos` flag (or set `--qos=il`) for production runs that need >12 hours.
+- Use `--qos=il-lo` only for very long, low-urgency runs the user explicitly asked for.
+
+(The legacy `il-interactive` and `il-lo` *partitions* no longer exist — passing them via `--partition=` will fail.)
+
+The `dev` and `dev-interactive` partitions still exist for the `moogle` and `ilcx` nodes but should not be used for real work.
 
 ## Nodes (GPU inventory)
 
 | Node | GPU Type | GPUs | Mem (GB) | CPUs | Notes |
 |------|----------|------|----------|------|-------|
-| `blackwell1` | B200 | 7 | 3090 | 288 | Best performance (check if up) |
-| `ampere{1,4,8,9}` | A100 80G | 8 | 2048 | 128 | Default production nodes |
-| `hyperturing2` | RTX8000 | 10 | 2050 | 252 | Preferred for testing |
-| `turing3` | 2080Ti | 10 | 1480 | 80 | Lighter workloads; no `/lfs/local/0` |
+| `blackwell1` | B200 | 7 | 3090 | 288 | **Currently in repair** — not in any partition. Will return; once back, this is the top performance node. |
+| `ampere{1,4,8,9}` | A100 80G | 8 | 2048 | 128 | **Default production nodes** while `blackwell1` is down |
+| `hyperturing2` | RTX8000 | 10 | 2050 | 252 | **Preferred for testing/debugging** |
+| `turing3` | 2080Ti | 10 | 1480 | 80 | Lighter workloads; **no `/lfs/local/0`** (uses `/lfs/turing3/0`) |
 
-**Node recommendation for agents:**
-- Heavy production → B200 (`blackwell1`) if up, otherwise A100 (`ampere*`)
-- Testing/debugging → RTX8000 (`hyperturing2`)
-- Do NOT use `turing3` unless explicitly instructed (uses `/lfs/turing3/0` instead of `/lfs/local/0`, breaking most venv setups)
+Node recommendation for agents:
+- Heavy production → B200 (`blackwell1`) when available, otherwise A100 (`ampere{1,4,8,9}`) via `--gres=gpu:a100:N`
+- Testing/debugging → RTX8000 (`hyperturing2`) via `--gres=gpu:rtx8000:N`
+- Do NOT use `turing3` unless explicitly instructed — its local SSD lives at `/lfs/turing3/0` instead of `/lfs/local/0`, which breaks most venv/scratch setups.
+
+If `--gres=gpu:b200:*` or `--nodelist=blackwell1` fails with a partition error, `blackwell1` is still in repair — fall back to A100.
 
 ## Storage architecture
 
 ILC has a three-tier storage system. **This is the single most common source of errors.**
 
-| Location | Quota | Speed | Purpose |
-|----------|-------|-------|---------|
-| `/sailhome/$USER` | **20 GB** | NFS, medium | Code, configs, small files. **Cannot fit venvs!** |
-| `/dfs/user/$USER` | 2 TB | NFS, slow | Large datasets, results, archives |
-| `/lfs/local/0/$USER` | Large, fast SSD | **Node-local!** | Venvs, caches, temp computation |
+| Location | Quota | Speed | Visibility | Purpose |
+|----------|-------|-------|------------|---------|
+| `/sailhome/$USER` | **20 GB** | NFS, medium | All nodes | Code, configs, small files. **Cannot fit venvs.** |
+| `/dfs/user/$USER` | 2 TB | NFS, slow | All nodes | Large datasets, results, archives. |
+| `/lfs/local/0/$USER` | Large, fast SSD | **Node-local** | Per compute node | Venvs, caches, temp computation. |
+| `/lfs/turing3/0/$USER` | 14 TB, fast SSD | **`turing3` only** | `turing3` | Alternative node-local SSD on the one node that lacks `/lfs/local/0`. |
 
-**Critical constraints:**
+Critical constraints:
 
-- `/sailhome` is quota-limited to 20 GB. A single vLLM venv is ~10 GB — you cannot store venvs here.
-- `/lfs/local/0` is **per-compute-node**. Files you write on `ampere1` are NOT visible on `ampere4`. The login node has no access to `/lfs/local/0` at all.
+- `/sailhome` is 20 GB. A single vLLM venv is ~10 GB — venvs do not go here.
+- `/lfs/local/0` is **per compute node**: files written on `ampere1` are NOT visible on `ampere4`. The login node has no access to `/lfs/local/0` at all.
 - `/tmp` is also node-local and ephemeral.
+
+## Environment-variable setup for compute jobs
+
+SLURM jobs do **not** source `~/.bashrc`, so every job script (or `--wrap` body) must set its own env. The required variables on ILC are:
+
+```bash
+export UV_PROJECT_ENVIRONMENT=/lfs/local/0/$USER/uv-envs/$(basename $PWD)   # venv (~GBs)
+export XDG_CACHE_HOME=/lfs/local/0/$USER/.cache                              # uv wheel/build cache
+export XDG_DATA_HOME=/lfs/local/0/$USER/.local/share                         # uv-managed Python interpreters
+```
+
+All three keep large, write-heavy state off the 20 GB `/sailhome` quota and onto fast node-local SSD. SLURM inherits the submitter's `PATH` (so `uv` itself is already reachable); only set `XDG_BIN_HOME` and prepend `/lfs/local/0/$USER/.local/bin` to `PATH` if the job uses tools installed via `uv tool install`.
+
+The user's interactive `~/.bashrc` does the equivalent via `PROMPT_COMMAND`; SLURM jobs must replicate it.
 
 ## uv virtual environment strategy
 
 Use `uv` for all Python dependency management. The recommended pattern lets `uv run` auto-create a venv on each compute node:
 
-1. **In every SLURM job script**, set these environment variables *before* running `uv`:
-
-   ```bash
-   export UV_PROJECT_ENVIRONMENT=/lfs/local/0/$USER/uv-envs/$(basename $PWD)
-   export XDG_CACHE_HOME=/lfs/local/0/$USER/.cache
-   export XDG_BIN_HOME=/lfs/local/0/$USER/.local/bin
-   export XDG_DATA_HOME=/lfs/local/0/$USER/.local/share
-   ```
-
-2. **First job on each node** will auto-install the venv (~5–10 min for large deps).
+1. Set the env vars above in the job script.
+2. **First job on a given node** auto-installs the venv into `/lfs/local/0/$USER/uv-envs/<project>` (~5–10 min for large deps like vLLM/torch).
 3. **Subsequent jobs on the same node** start instantly.
 
-**Why this works:** Each compute node has its own `/lfs/local/0`. When your job lands on `ampere1`, it creates/uses a venv there; when it lands on `ampere4`, a separate venv is created/used there. No NFS congestion, no quota issues.
+Because `/lfs/local/0` is node-local, each compute node maintains its own venv. There is no NFS congestion and no `/sailhome` quota pressure.
 
-**Important:** SLURM jobs do NOT source `~/.bashrc`, so you must set these env vars explicitly in the job script or `--wrap` command.
+## pixi virtual environments
+
+Pixi is configured (via `~/.pixi/config.toml`) to use `XDG_CACHE_HOME` for environments, so the same env-var setup above applies. After `pixi install`, if you need a CUDA build of PyTorch (conda-forge's `pytorch` is CPU-only), force-install from a compute node:
+
+```bash
+pixi run pip install torch==2.6.0+cu124 torchvision==0.21.0+cu124 \
+  --index-url https://download.pytorch.org/whl/cu124
+pixi run pip install 'numpy<2'   # avoid breakage with scvi-tools, numba, etc.
+```
 
 ## Job submission patterns
 
-### Interactive GPU job (for debugging)
+### Interactive GPU job (debugging)
 
 ```bash
-ssh ilc "srun --account=infolab --partition=il-interactive \
-  --gres=gpu:b200:1 --cpus-per-task=8 --mem=100G --time=04:00:00 \
+ssh ilc "srun --account=infolab --partition=il --qos=il-interactive \
+  --gres=gpu:a100:1 --cpus-per-task=8 --mem=100G --time=04:00:00 \
   bash -c 'export UV_PROJECT_ENVIRONMENT=/lfs/local/0/\$USER/uv-envs/my_project \
-  && cd /sailhome/\$USER/my_project \
-  && uv run python train.py'"
+    && cd /sailhome/\$USER/my_project \
+    && uv run --no-progress python train.py'"
 ```
 
-### Batch GPU job
+### Batch GPU job (production)
 
 ```bash
-ssh ilc "sbatch --account=infolab --partition=il --gres=gpu:a100:1 \
-  --cpus-per-task=8 --mem=100G --time=24:00:00 \
-  --output=/lfs/local/0/\$USER/logs/job_%j.out \
-  --error=/lfs/local/0/\$USER/logs/job_%j.err \
+ssh ilc "sbatch --account=infolab --partition=il \
+  --gres=gpu:a100:1 --cpus-per-task=8 --mem=100G --time=2-00:00:00 \
+  --output=/dfs/user/\$USER/logs/job_%j.out \
+  --error=/dfs/user/\$USER/logs/job_%j.err \
   my_script.sh"
 ```
+
+(Omit `--qos=` → defaults to `il`, 7-day cap. Use `--qos=il-lo` for runs >7 days.)
 
 ### CPU-only job
 
 ```bash
-ssh ilc "sbatch --account=infolab --partition=il-interactive \
+ssh ilc "sbatch --account=infolab --partition=il --qos=il-interactive \
   --cpus-per-task=4 --mem=16G --time=02:00:00 \
-  --wrap='cd /sailhome/\$USER/my_project && uv run python analysis.py'"
+  --wrap='cd /sailhome/\$USER/my_project && uv run --no-progress python analysis.py'"
 ```
 
 ### One-shot inline job via `--wrap`
 
 ```bash
-ssh ilc "sbatch --account=infolab --partition=il-interactive \
+ssh ilc "sbatch --account=infolab --partition=il --qos=il-interactive \
   --mem=80G --time=01:00:00 \
-  --output=\$HOME/jobname_%j.out --error=\$HOME/jobname_%j.err \
+  --output=/dfs/user/\$USER/logs/jobname_%j.out \
+  --error=/dfs/user/\$USER/logs/jobname_%j.err \
   --wrap='<command>'"
 ```
 
 ## API key injection (never write keys to disk)
 
-Keys must be injected ephemerally from the local machine via `pass` or equivalent. **Never** write them to `~/.bashrc`, `.env` files, or any file on the server.
+Keys must be injected ephemerally from the local machine via `pass` (or equivalent). **Never** write them to `~/.bashrc`, `.env` files, or any file on the server.
 
 ```bash
 ssh ilc "ANTHROPIC_API_KEY=$(pass api_keys/anthropic) sbatch \
-  --account=infolab --partition=il-interactive \
-  --export=ALL --wrap='uv run python my_script.py'"
+  --account=infolab --partition=il --qos=il-interactive \
+  --export=ALL --wrap='uv run --no-progress python my_script.py'"
 ```
 
-## What to do if the skill fails
+## Common errors and fixes
 
-If any of the above fails with errors like:
-
-- `Invalid account or account/partition combination specified` → user is not in `infolab`; tell the user to contact SNAP admins.
-- `Disk quota exceeded` → `UV_PROJECT_ENVIRONMENT` is not set to `/lfs/local/0/...`; check the job script.
-- `command not found: uv` → the job script isn't setting `XDG_BIN_HOME` correctly, or uv isn't installed for this user.
-- `Permission denied` on `/lfs/local/0` from the login node → you're trying to install a venv from the login node; submit a SLURM job instead.
+| Error | Fix |
+|-------|-----|
+| `Invalid account or account/partition combination specified` | Add `--account=infolab`; if still failing, the user is not in the `infolab` account — contact SNAP admins. |
+| `Interactive jobs must request --qos=il-interactive` | Add `--qos=il-interactive` to your `srun`. |
+| `Invalid partition name specified: il-interactive` (or `il-lo`) | These are no longer partitions. Use `--partition=il --qos=il-interactive` (or `il-lo`). |
+| `Disk quota exceeded` while installing a venv | `UV_PROJECT_ENVIRONMENT` is unset or pointing at `/sailhome`. Set it to `/lfs/local/0/$USER/uv-envs/...`. |
+| `Permission denied` writing to `/lfs/local/0` from the login node | You're trying to do compute work on the login node. Submit a SLURM job. |
+| `gpu:b200` not found / `blackwell1 not in partition` | `blackwell1` is in repair. Fall back to `--gres=gpu:a100:N`. |
 
 ## What this skill does NOT cover
 
-- **Sherlock cluster** — different account (`zinaida`), different storage, different conda-based env strategy. Ask the user or use a different skill.
-- **Snakemake profiles** — not covered here; refer to individual project repos.
-- **Sherlock/ILC file syncing** — see the wish-listed `lsyncd` skill.
+- **Sherlock cluster** — different account (`zinaida`), different storage, conda-based env strategy. Use a Sherlock-specific skill.
+- **Project-specific Snakemake profiles** — refer to the individual project repos.
+- **Cross-machine code syncing** — handled by `lsyncd` configs in project directories (see the user's toolchain notes).
