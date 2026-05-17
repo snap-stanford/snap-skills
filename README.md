@@ -50,7 +50,8 @@ snap-skills/
     ├── ilc-access/SKILL.md
     ├── email/
     ├── paper-writing/SKILL.md
-    └── create-presentation/SKILL.md
+    ├── create-presentation/SKILL.md
+    └── linus-review/SKILL.md
 ```
 
 ## Skills
@@ -61,6 +62,7 @@ snap-skills/
 | [`skills/email/`](skills/email/)                             | Read, search, and send Stanford Office 365 email locally via Microsoft Graph API (needs testing)                                                             |
 | [`skills/paper-writing/`](skills/paper-writing/)             | Iterate on Overleaf manuscripts locally via git sync and in-place bracketed instructions; contains writing style instructions                                |
 | [`skills/create-presentation/`](skills/create-presentation/) | Build Slidev presentations from an outline (org-mode note, markdown, or text)                                                                                |
+| [`skills/linus-review/`](skills/linus-review/)               | Review code changes with a Linus-inspired lens focused on data structures, special cases, cognitive load, and unnecessary abstraction                         |
 
 ## Contribute!
 
