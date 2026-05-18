@@ -20,6 +20,8 @@ This skill drives several other skills for the web-based database lookups. Befor
 
 If any of these are missing, fall back to direct HTTP queries against the respective public APIs (CrossRef, OpenAlex, NCBI E-utilities) and note the degradation in the report.
 
+DBLP (`https://dblp.org/search/publ/api`) and arXiv (`http://export.arxiv.org/api/query`) are always queried by direct HTTP — there are no wrapper skills for them. Throttle DBLP to ≤1 req/3s; it resets the connection under heavier load.
+
 ## When to use
 
 - Reviewing a manuscript, grant, thesis, or supplementary note before submission.
@@ -90,11 +92,14 @@ Present Pass 1 output to the user before proceeding to Pass 2.
 
 Web-only. Do not trust the local `.bib` or local PDFs as the source of truth — verify everything against the live databases. (The point of the audit is to catch errors the local library may already encode.)
 
-| Skill                 | Use for                                                                                                                       |
+| Source                | Use for                                                                                                                       |
 |-----------------------|-------------------------------------------------------------------------------------------------------------------------------|
 | `citation-management` | DOI / PMID / arXiv → CrossRef metadata. `scripts/extract_metadata.py` is the workhorse for the existence check.               |
 | `openalex-database`   | Title-based lookup when no DOI; full author list (chimeric detection); open-access PDF/abstract URL via `open_access.oa_url`. |
 | `pubmed-database`     | Biomedical refs: PMID → abstract; resolve to PMC ID for open-access full text.                                                |
+| DBLP (direct HTTP)    | **ML / CS conference papers** (ICML, ICLR, NeurIPS, AAAI, CVPR, …). PMLR proceedings and OpenReview-hosted ICLR papers are **not consistently indexed in CrossRef or OpenAlex**; DBLP is the canonical source. Query: `https://dblp.org/search/publ/api?q=<title>&format=json`. Throttle to ≤1 req/3s — DBLP resets the connection under heavier load. |
+| arXiv API (direct)    | Verify arXiv DOIs (`10.48550/arXiv.*`) and fetch preprint abstracts. CrossRef does not always carry arXiv records. Query: `http://export.arxiv.org/api/query?id_list=<id>`. |
+| Zenodo API (direct)   | Resolve `10.5281/zenodo.*` DOIs (CrossRef does not handle Zenodo). Query: `https://zenodo.org/api/records/<id>`.              |
 | `research-lookup`     | **Mode B only** — find a source for an unsourced claim (Perplexity Sonar via OpenRouter).                                     |
 
 ### Citation existence check (Mode A & B, citation claims)
@@ -105,7 +110,12 @@ For each citation:
 2. **If DOI claimed:** resolve via `citation-management` (CrossRef). Confirm the resolved title and author list match what the manuscript claims.
 3. **If no DOI:** `openalex-database` title search → confirm authors match. Cross-check with `pubmed-database` for biomedical refs.
 4. Verified iff DOI resolves with matching title and ≥1 overlapping author, OR title found in OpenAlex with ≥1 overlapping author and year match (±1).
-5. **Preprint supersession check.** If the resolved record is an arXiv / bioRxiv / medRxiv preprint, query CrossRef and OpenAlex by title + first-author surname (year window: preprint year + [0, 3]) for a peer-reviewed counterpart. If a published version exists, set status = `preprint_superseded` and recommend citing it. **Google Scholar (and many BibTeX exports) default to the preprint even after publication.**
+5. **Preprint supersession check.** If the resolved record is an arXiv / bioRxiv / medRxiv preprint, query **three** sources by title + first-author surname (year window: preprint year + [0, 3]) for a peer-reviewed counterpart, in this order:
+   1. **DBLP** (`https://dblp.org/search/publ/api`) — **required** for any arXiv preprint in ML / CS. ICML and NeurIPS proceedings (PMLR / proceedings.mlr.press) and ICLR papers (OpenReview) do not register CrossRef DOIs and are unreliable in OpenAlex. DBLP is the canonical index for ML/CS conferences. **Skipping this step is the most common reason for false-negative supersession checks.**
+   2. **CrossRef** (`citation-management`) — for journal articles.
+   3. **OpenAlex** — secondary cross-check; covers some conference proceedings via Springer LNCS / IEEE.
+
+   For biomedical preprints (bioRxiv / medRxiv), also query **PubMed** to catch the published Nature / Cell / Science version. If a published version exists in any source, set status = `preprint_superseded` and recommend citing it. **Google Scholar (and many BibTeX exports) default to the preprint even after publication.**
 
 Output statuses for the existence check:
 
@@ -211,6 +221,21 @@ Then per-status tables. For each finding give: citation key, manuscript location
 4. Every citation gets an existence check AND a support check. A real paper can still be misquoted.
 5. When uncertain, prefer the conservative status (`suspicious` over `verified`, `unverified` over `verified`).
 6. Output a recommended fix for every non-verified item.
+7. **Supersession check requires DBLP for ML/CS preprints.** CrossRef and OpenAlex miss PMLR (proceedings.mlr.press) and OpenReview (ICLR). Treat an "only on arXiv" finding as unconfirmed until DBLP has been queried.
+
+## Indexing gaps to remember
+
+These coverage gaps in the major catalogs have produced false negatives in past audits:
+
+| Venue / DOI prefix                | Indexed by         | Caveats                                                                                                                                                          |
+|-----------------------------------|--------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| PMLR (ICML, AISTATS, UAI, …)      | **DBLP**           | proceedings.mlr.press papers do not have CrossRef DOIs; OpenAlex misses many. Per-paper YAML at `github.com/mlresearch/v<vol>/_posts/` has canonical metadata.   |
+| OpenReview (ICLR)                 | **DBLP**           | ICLR oral / spotlight / poster papers are hosted only on OpenReview; no CrossRef DOI. DBLP has the venue / year / authors.                                       |
+| arXiv DOIs (`10.48550/arXiv.*`)   | arXiv API directly | CrossRef does not always carry arXiv records. Verify via `http://export.arxiv.org/api/query?id_list=<id>`.                                                       |
+| Zenodo DOIs (`10.5281/zenodo.*`)  | Zenodo API         | CrossRef does not handle Zenodo. Verify via `https://zenodo.org/api/records/<id>`.                                                                               |
+| openRxiv DOIs (`10.64898/*`)      | CrossRef           | New bioRxiv prefix (assigned 2026). CrossRef records exist as `type: posted-content`.                                                                            |
+| Springer LNCS (MICCAI, ECCV, …)   | CrossRef + OpenAlex | Some publisher / open-access bibtex exports mangle author lists when their separator collides with bibtex's `and` separator (e.g. `AND` between names). Always re-resolve via DOI. |
+| Recently-published bio preprints  | PubMed             | A bioRxiv preprint can still appear as "preprint only" in CrossRef / OpenAlex for months after publication. PubMed picks up the Nature / Cell / Science version sooner. |
 
 ## Reference: source skills
 
