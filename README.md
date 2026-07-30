@@ -51,7 +51,8 @@ snap-skills/
     ├── email/
     ├── paper-writing/SKILL.md
     ├── create-presentation/SKILL.md
-    └── reference-checking/SKILL.md
+    ├── reference-checking/SKILL.md
+    └── linus-review/SKILL.md
 ```
 
 ## Skills
@@ -63,6 +64,7 @@ snap-skills/
 | [`skills/paper-writing/`](skills/paper-writing/)             | Iterate on Overleaf manuscripts locally via git sync and in-place bracketed instructions; contains writing style instructions                                |
 | [`skills/create-presentation/`](skills/create-presentation/) | Build Slidev presentations from an outline (org-mode note, markdown, or text)                                                                                |
 | [`skills/reference-checking/`](skills/reference-checking/)   | Three-pass audit of citations and claims in manuscripts and grants: extract, verify against live databases (CrossRef / OpenAlex / PubMed), check the rendered PDF |
+| [`skills/linus-review/`](skills/linus-review/)               | Review code changes with a Linus-inspired lens focused on data structures, special cases, cognitive load, and unnecessary abstraction                         |
 
 ## Contribute!
 

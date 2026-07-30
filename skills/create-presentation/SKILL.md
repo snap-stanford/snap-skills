@@ -187,7 +187,7 @@ Verify the build works (`slidev build`) before handing back to the user.
 | Code highlight steps are misaligned after editing code | Recount line numbers (1-indexed) and update `{1|2-3|...}` |
 | v-click numbering broken after adding elements | v-click indices are global per slide — adding an element shifts subsequent indices; use explicit `at="N"` to pin |
 | Theme not found after `npm install` | `@slidev/theme-default` must be explicitly in `dependencies` |
-| Slidev dies when backgrounded | Run inside `tmux new-session -d -s slidev 'npx @slidev/cli slides.md'` instead |
+| Slidev dies when backgrounded | Run it in a new tmux window of an existing session — `tmux new-window -d 'npx @slidev/cli slides.md'` — only spawn a new session if there is no currently running one available |
 
 ## What to include vs. leave out
 
